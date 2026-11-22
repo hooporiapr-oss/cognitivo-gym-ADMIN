@@ -202,7 +202,7 @@
         <thead>
           <tr><th>Code</th><th>School</th><th>Expires</th><th>Status</th><th>Devices</th><th>Notes</th><th>Actions</th></tr>
         </thead>
-        <tbody id="rows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+        <tbody id="rows"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
 
@@ -222,8 +222,8 @@
         <b>Delete</b> takes a player out of the system for good — every run, on every game, at this school.
         <b>Rename school</b> changes the school's name everywhere at once — every code, the school list and every saved run; tablets then sign in again with their code.</div>
       <table>
-        <thead><tr><th>Player</th><th>Ritnome BPM</th><th>Reactific</th><th>Swipe It · Encadena · Zonas</th><th>Memory</th><th>Last played</th><th>Actions</th></tr></thead>
-        <tbody id="pl-rows"><tr><td colspan="7" class="empty">Pick a school.</td></tr></tbody>
+        <thead><tr><th>Player</th><th>Ritnome BPM</th><th>Reactific</th><th>Swipe It · Encadena · Zonas</th><th>Memory</th><th>Hooporia Mobi</th><th>Last played</th><th>Actions</th></tr></thead>
+        <tbody id="pl-rows"><tr><td colspan="8" class="empty">Pick a school.</td></tr></tbody>
       </table>
       <div class="msg" id="pl-msg"></div>
     </div>
@@ -389,27 +389,60 @@ window.loadPlayerSchools = async function(){
     if (keep && (list||[]).indexOf(keep) !== -1) sel.value = keep;
     else if ((list||[]).length === 1) sel.value = list[0];
     loadPlayers();
-  }catch(e){ sel.innerHTML = ''; $('pl-rows').innerHTML = '<tr><td colspan="7" class="empty">' + esc(e.message) + '</td></tr>'; }
+  }catch(e){ sel.innerHTML = ''; $('pl-rows').innerHTML = '<tr><td colspan="8" class="empty">' + esc(e.message) + '</td></tr>'; }
 };
 window.loadPlayers = async function(){
   var school = $('pl-school').value, tb = $('pl-rows');
-  plEdit = null; plDel = null;
-  if (school === '__pick' || school == null){ tb.innerHTML = '<tr><td colspan="7" class="empty">Pick a school.</td></tr>'; return; }
-  tb.innerHTML = '<tr><td colspan="7" class="empty">Loading…</td></tr>';
-  try{ plList = await adminRpc('players_admin_list', { p_school: school }) || []; renderPlayers(); }
-  catch(e){ tb.innerHTML = '<tr><td colspan="7" class="empty">' + esc(e.message) + '</td></tr>'; }
+  plEdit = null; plDel = null; plInfoEdit = null;
+  if (school === '__pick' || school == null){ tb.innerHTML = '<tr><td colspan="8" class="empty">Pick a school.</td></tr>'; return; }
+  tb.innerHTML = '<tr><td colspan="8" class="empty">Loading…</td></tr>';
+  try{ plList = await adminRpc('players_admin_list', { p_school: school }) || []; await loadInfo(school); renderPlayers(); }
+  catch(e){ tb.innerHTML = '<tr><td colspan="8" class="empty">' + esc(e.message) + '</td></tr>'; }
+};
+// 🏀 Hooporia Mobi players' info (age, grade): the newest one each player gave at this school
+var plInfo = {}, plInfoEdit = null;
+async function loadInfo(school){
+  plInfo = {};
+  try{
+    var r = await fetch(SUPABASE_URL + '/rest/v1/hooporia_mobi_players?select=player_name,player_age,player_grade,logged_at&order=logged_at.asc&school_name=' + (school ? 'eq.' + encodeURIComponent(school) : 'is.null'), { headers: authHeaders() });
+    var d = r.ok ? await r.json() : [];
+    (d || []).forEach(function(x){ plInfo[String(x.player_name||'').trim().toLowerCase()] = { age: x.player_age, grade: x.player_grade || '' }; });
+  }catch(e){}
+}
+function gradeLabel(g){ if (!g) return ''; if (g === 'K') return 'Kinder'; if (g === 'College') return 'College'; var n = +g; if (!n) return String(g); return n + (n===1?'st':n===2?'nd':n===3?'rd':'th') + ' grade'; }
+function plRuns(p){ return Math.max(0, p.runs - ((p.boards && p.boards.hooporia_mobi_players) || 0)); }   // the info rows are not runs
+function plInfoCell(p, i){
+  var x = plInfo[p.name.trim().toLowerCase()];
+  if (!x) return '';
+  if (plInfoEdit === i){
+    var ages = '<option value="">—</option>'; for (var a = 5; a <= 25; a++) ages += '<option value="'+a+'"'+(+x.age===a?' selected':'')+'>'+a+'</option>';
+    var gs = ['K','1','2','3','4','5','6','7','8','9','10','11','12','College'].map(function(g){ return '<option value="'+g+'"'+(x.grade===g?' selected':'')+'>'+gradeLabel(g)+'</option>'; }).join('');
+    return '<div class="pl-info-ed" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select id="pl-age">'+ages+'</select><select id="pl-grade"><option value="">—</option>'+gs+'</select>'
+      + '<button class="pl-btn save" onclick="plInfoSave('+i+')">Save</button><button class="pl-btn" onclick="plInfoEdit=null;renderPlayers()">Cancel</button></div>';
+  }
+  return '<div style="font-size:.78rem;color:#FFD700;margin-top:3px">🏀 ' + esc((x.age ? x.age + ' yrs' : '') + (x.age && x.grade ? ' · ' : '') + gradeLabel(x.grade))
+    + ' <button class="pl-btn" style="padding:2px 8px;font-size:.7rem" onclick="plEdit=null;plDel=null;plInfoEdit='+i+';renderPlayers()">Edit age · grade</button></div>';
+}
+window.plInfoSave = async function(i){
+  var p = plList[i], age = parseInt($('pl-age').value, 10), g = $('pl-grade').value;
+  plMsg('Saving…');
+  try{
+    await adminRpc('players_admin_set_info', { p_school: $('pl-school').value, p_name: p.name, p_age: isFinite(age) ? age : null, p_grade: g || null });
+    plInfoEdit = null; await loadInfo($('pl-school').value); renderPlayers();
+    plMsg(p.name + ': ' + (isFinite(age) ? age + ' yrs' : 'no age') + ' · ' + (gradeLabel(g) || 'no grade') + ' — saved.');
+  }catch(e){ plMsg(/players_admin_set_info/.test(e.message) ? 'Run hooporia-players.sql in Supabase first.' : e.message, true); }
 };
 function plCount(p, keys){ var n = 0; keys.forEach(function(k){ n += (p.boards && p.boards[k]) || 0; }); return n ? n + ' run' + (n === 1 ? '' : 's') : '—'; }
 function renderPlayers(){
   var tb = $('pl-rows');
-  if (!plList.length){ tb.innerHTML = '<tr><td colspan="7" class="empty">No players at this school yet.</td></tr>'; return; }
+  if (!plList.length){ tb.innerHTML = '<tr><td colspan="8" class="empty">No players at this school yet.</td></tr>'; return; }
   tb.innerHTML = plList.map(function(p, i){
     var off = p.hidden > 0 && p.hidden >= p.runs;
     var nm = plEdit === i
       ? '<input class="pl-name-in" id="pl-in" maxlength="20" value="' + esc(p.name) + '" onkeydown="if(event.key===\'Enter\')plSave(' + i + ');if(event.key===\'Escape\'){plEdit=null;renderPlayers()}">'
-      : '<b>' + esc(p.name) + '</b>' + (off ? '<span class="pl-tag">HIDDEN</span>' : '');
+      : '<b>' + esc(p.name) + '</b>' + (off ? '<span class="pl-tag">HIDDEN</span>' : '') + plInfoCell(p, i);
     var acts = plDel === i
-      ? '<span class="pl-sure">Delete ' + esc(p.name) + ' and all ' + p.runs + ' run' + (p.runs === 1 ? '' : 's') + ' for good?</span>'
+      ? '<span class="pl-sure">Delete ' + esc(p.name) + ' and all ' + plRuns(p) + ' run' + (plRuns(p) === 1 ? '' : 's') + ' for good?</span>'
         + '<button class="pl-btn del-yes" onclick="plDelete(' + i + ')">Yes, delete</button><button class="pl-btn" onclick="plDel=null;renderPlayers()">No</button>'
       : plEdit === i
       ? '<button class="pl-btn save" onclick="plSave(' + i + ')">Save</button><button class="pl-btn" onclick="plEdit=null;renderPlayers()">Cancel</button>'
@@ -423,6 +456,7 @@ function renderPlayers(){
       + '<td>' + plCount(p, ['vr_reactific_standings']) + '</td>'
       + '<td>' + plCount(p, ['vr_mobile_standings']) + '</td>'
       + '<td>' + plCount(p, ['dynamic_memory_quarter_standings', 'ritnome_mobile_fortress_standings']) + '</td>'
+      + '<td>' + plCount(p, ['hooporia_mobi_runs']) + '</td>'
       + '<td>' + esc(last) + '</td><td>' + acts + '</td></tr>';
   }).join('');
 }
@@ -744,7 +778,7 @@ window.loadKidPick = async function(){
     box.innerHTML = (open ? '<label class="all"><input type="checkbox" id="kid-all" onchange="kidAll(this.checked)"> Select all without a code (' + open + ')</label>' : '')
       + list.map(function(p){ var c = has[kidKey(p.name)];
           return c ? '<label class="has"><input type="checkbox" disabled> ' + esc(p.name) + ' <small>· has ' + esc(c) + '</small></label>'
-                   : '<label><input type="checkbox" class="kid-cb" value="' + esc(p.name) + '"> ' + esc(p.name) + ' <small>· ' + p.runs + ' run' + (p.runs === 1 ? '' : 's') + '</small></label>'; }).join('');
+                   : '<label><input type="checkbox" class="kid-cb" value="' + esc(p.name) + '"> ' + esc(p.name) + ' <small>· ' + plRuns(p) + ' run' + (plRuns(p) === 1 ? '' : 's') + '</small></label>'; }).join('');
     box.style.display = 'block';
     note.textContent = list.length + ' player' + (list.length === 1 ? '' : 's') + ' at ' + school + (open < list.length ? ' · ' + (list.length - open) + ' already with a code' : '');
   }catch(e){ note.textContent = e.message; }
@@ -838,13 +872,13 @@ function fillAddSchools(){ var keep = $('a-school-pick').value; $('a-school-pick
 window.loadLicenses = async function(){
   await loadAllSchools(); fillAddSchools(); await loadAllCats(); fillAddCats();
   var tbody = $('rows');
-  tbody.innerHTML = '<tr><td colspan="7" class="empty">Loading…</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="8" class="empty">Loading…</td></tr>';
   try{
     var url = SUPABASE_URL + '/rest/v1/licenses?select=*&product=eq.' + encodeURIComponent(currentProduct);
     var r = await fetch(url, { headers: authHeaders() });
     if (!r.ok){
       var errBody = await r.json().catch(function(){ return {}; });
-      tbody.innerHTML = '<tr><td colspan="7" class="empty">Error: '+esc(errBody.message||r.statusText)+'</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">Error: '+esc(errBody.message||r.statusText)+'</td></tr>';
       return;
     }
     var data = await r.json();
@@ -869,12 +903,12 @@ window.loadLicenses = async function(){
       if (!b.expires_at) return -1;
       return a.expires_at < b.expires_at ? -1 : 1;
     });
-    if (!rows.length){ tbody.innerHTML='<tr><td colspan="7" class="empty">No licenses under this product yet.</td></tr>'; $('count').textContent=''; renderStandingsSection(currentProduct); return; }
+    if (!rows.length){ tbody.innerHTML='<tr><td colspan="8" class="empty">No licenses under this product yet.</td></tr>'; $('count').textContent=''; renderStandingsSection(currentProduct); return; }
     $('count').textContent = '('+rows.length+')';
     renderRows(rows, tbody);
     renderStandingsSection(currentProduct);
   }catch(e){
-    tbody.innerHTML = '<tr><td colspan="7" class="empty">Load failed: '+esc(e.message)+'</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="empty">Load failed: '+esc(e.message)+'</td></tr>';
   }
 };
 
