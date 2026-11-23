@@ -297,11 +297,11 @@ var PRODUCTS = {
   },
   'coach': {
     label: '(Coach)',
-    note: 'Coach codes open the coach view — every player of the school, their speeds, chains and progress — on vreaction.com, in Cognitivo Gym and on hooporia.mobi (its Fortress players). A game code never opens it, so no kid sees a ranking. Give the code the school (and, if the coach has one group, its category) exactly as on that school\'s game codes.'
+    note: 'Coach codes open the coach view — every player of the school, their speeds, chains and progress — on vreaction.com, in Cognitivo Gym and on hooporia.mobi (each player\'s age, grade and level in all four stations). A game code never opens it, so no kid sees a ranking. Give the code the school (and, if the coach has one group, its category) exactly as on that school\'s game codes. A coach with more than one school on hooporia.mobi: ＋ Add school under his code, and he switches between them in Coach View.'
   },
   'fortress-mobile': {
     label: '(Hooporia Mobi)',
-    note: 'hooporia.mobi — the mobile gym (Fortress, Recall, Recognition, Replay). One code opens the site; a sign-in lasts until the browser is closed, like vreaction.com. Give the code the school name exactly as on that school\'s other codes; the school keeps its own Fortress board.'
+    note: 'hooporia.mobi — the mobile gym (Fortress, Recall, Recognition, Replay). One code opens the site; the device remembers it, so a player types it only the first time, then fills in his name, age and grade. Give the code the school name exactly as on that school\'s other codes. A code with the category Admin skips the player form and saves no scores.'
   }
 };
 
@@ -897,6 +897,16 @@ window.loadLicenses = async function(){
       }
     }catch(e){}
 
+    // 🧑‍🏫 Coach codes: the extra schools each one may open in Coach View
+    COACH_EXTRA = {};
+    if (currentProduct === 'coach'){
+      try{
+        var cr = await fetch(SUPABASE_URL + '/rest/v1/license_coach_schools?select=code,school&order=school.asc', { headers: authHeaders() });
+        if (cr.ok) (await cr.json() || []).forEach(function(x){ var k = String(x.code).toUpperCase(); (COACH_EXTRA[k] = COACH_EXTRA[k] || []).push(x.school); });
+        else COACH_EXTRA = null;   // the SQL is not in yet
+      }catch(e){ COACH_EXTRA = null; }
+    }
+
     var rows = (data || []).slice().sort(function(a,b){
       if (!a.expires_at && !b.expires_at) return 0;
       if (!a.expires_at) return 1;
@@ -912,6 +922,32 @@ window.loadLicenses = async function(){
   }
 };
 
+var COACH_EXTRA = {};
+/* The extra schools of a coach code: one pill each (✕ takes it off) and "+ Add school" */
+function coachSchoolsCell(r){
+  if (currentProduct !== 'coach') return '';
+  if (COACH_EXTRA === null) return '<div style="margin-top:6px;font-size:.75rem;color:#8892a0">Run coach-multi-school.sql to give this code more schools.</div>';
+  var have = COACH_EXTRA[String(r.code).toUpperCase()] || [];
+  var opts = Object.keys(ALL_SCHOOLS).filter(function(n){ return n !== (r.school_name||'') && have.indexOf(n) === -1; })
+    .sort(function(a,b){ return a.localeCompare(b,'es',{sensitivity:'base'}); });
+  return '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">'
+    + have.map(function(s){ return '<span class="pill cat" style="display:inline-flex;gap:6px;align-items:center">🏫 '+esc(s)
+        + '<button class="mini" title="Take this school off the code" style="padding:0 6px" onclick="coachSchoolOff(\''+esc(r.code)+'\',\''+esc(s).replace(/'/g,"\\'")+'\')">✕</button></span>'; }).join('')
+    + (opts.length ? '<select onchange="coachSchoolOn(\''+esc(r.code)+'\',this.value)" style="font-size:.78rem;padding:4px"><option value="">＋ Add school…</option>'
+        + opts.map(function(n){ return '<option value="'+esc(n)+'">'+esc(n)+'</option>'; }).join('') + '</select>' : '')
+    + '</div>';
+}
+window.coachSchoolOn = async function(code, school){
+  if (!school) return;
+  var r = await fetch(SUPABASE_URL + '/rest/v1/license_coach_schools', { method:'POST', headers: Object.assign(authHeaders(), {'Content-Type':'application/json', Prefer:'return=minimal'}), body: JSON.stringify({ code: String(code).toUpperCase(), school: school }) });
+  if (!r.ok){ $('count').textContent = '— could not add the school'; return; }
+  loadLicenses();
+};
+window.coachSchoolOff = async function(code, school){
+  var r = await fetch(SUPABASE_URL + '/rest/v1/license_coach_schools?code=eq.' + encodeURIComponent(String(code).toUpperCase()) + '&school=eq.' + encodeURIComponent(school), { method:'DELETE', headers: authHeaders() });
+  if (!r.ok){ $('count').textContent = '— could not take the school off'; return; }
+  loadLicenses();
+};
 function renderRows(data, tbody){
   lastLicenseRows = data;
   lastLicenseTbody = tbody;
@@ -969,7 +1005,7 @@ function renderRows(data, tbody){
 
     return '<tr>'
       + '<td class="code-cell">'+esc(r.code)+(r.player_name ? '<span class="who-pill">👤 '+esc(r.player_name)+'</span>' : '')+'</td>'
-      + '<td>'+esc(r.school_name||'')+(r.category ? '<span class="pill cat">'+esc(r.category)+'</span>' : '')+(r.plain_targets ? '<span class="pill plain">● Plain circles</span>' : '')+(r.allow_join ? '<span class="pill cat" style="background:rgba(0,229,255,.12);color:#7fe8f5">✋ Sign-up on</span>' : '')+'</td>'
+      + '<td>'+esc(r.school_name||'')+(r.category ? '<span class="pill cat">'+esc(r.category)+'</span>' : '')+(r.plain_targets ? '<span class="pill plain">● Plain circles</span>' : '')+(r.allow_join ? '<span class="pill cat" style="background:rgba(0,229,255,.12);color:#7fe8f5">✋ Sign-up on</span>' : '')+coachSchoolsCell(r)+'</td>'
       + '<td>'+expText+'</td>'
       + '<td>'+statusPill+'</td>'
       + '<td style="font-size:.82rem">'+devText+'</td>'
