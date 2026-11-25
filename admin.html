@@ -396,8 +396,33 @@ window.loadPlayers = async function(){
   plEdit = null; plDel = null; plInfoEdit = null;
   if (school === '__pick' || school == null){ tb.innerHTML = '<tr><td colspan="8" class="empty">Pick a school.</td></tr>'; return; }
   tb.innerHTML = '<tr><td colspan="8" class="empty">Loading…</td></tr>';
-  try{ plList = await adminRpc('players_admin_list', { p_school: school }) || []; await loadInfo(school); renderPlayers(); }
+  try{ plList = await adminRpc('players_admin_list', { p_school: school }) || []; await Promise.all([loadInfo(school), loadTeams(school)]); renderPlayers(); }
   catch(e){ tb.innerHTML = '<tr><td colspan="8" class="empty">' + esc(e.message) + '</td></tr>'; }
+};
+// 🏀 Teams inside the program (Team 5 … Team 18) — set here by the admin (teams.sql)
+var TEAMS = []; for (var tn = 5; tn <= 18; tn++) TEAMS.push('Team ' + tn);
+var plTeam = {}, plTeamsOk = true;
+async function loadTeams(school){
+  plTeam = {};
+  try{
+    var r = await fetch(SUPABASE_URL + '/rest/v1/player_teams?select=player_key,team&school=eq.' + encodeURIComponent(school || ''), { headers: authHeaders() });
+    plTeamsOk = r.ok; if (r.ok) (await r.json() || []).forEach(function(x){ plTeam[x.player_key] = x.team; });
+  }catch(e){ plTeamsOk = false; }
+}
+function plTeamCell(p, i){
+  if (!plTeamsOk) return '<div style="font-size:.72rem;color:#8892a0;margin-top:3px">Run teams.sql to give players a team.</div>';
+  var cur = plTeam[p.name.trim().toLowerCase()] || '';
+  return '<div style="margin-top:5px"><select class="pl-team" onchange="plTeamSave(' + i + ',this.value)" style="font-size:.78rem;padding:3px 6px;border-radius:8px;'
+    + (cur ? 'border:1px solid #FFD700;color:#FFD700;background:#1a1606' : 'border:1px solid #3a4150;color:#8892a0;background:#0f1218') + '">'
+    + '<option value="">No team</option>' + TEAMS.map(function(t){ return '<option value="' + t + '"' + (t === cur ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>';
+}
+window.plTeamSave = async function(i, team){
+  var p = plList[i]; plMsg('Saving…');
+  try{
+    await adminRpc('players_admin_set_team', { p_school: $('pl-school').value, p_name: p.name, p_team: team || null });
+    if (team) plTeam[p.name.trim().toLowerCase()] = team; else delete plTeam[p.name.trim().toLowerCase()];
+    renderPlayers(); plMsg(p.name + ': ' + (team || 'no team') + ' — saved.');
+  }catch(e){ plMsg(/players_admin_set_team/.test(e.message) ? 'Run teams.sql in Supabase first.' : e.message, true); }
 };
 // 🏀 Hooporia Mobi players' info (age, grade): the newest one each player gave at this school
 var plInfo = {}, plInfoEdit = null;
@@ -440,7 +465,7 @@ function renderPlayers(){
     var off = p.hidden > 0 && p.hidden >= p.runs;
     var nm = plEdit === i
       ? '<input class="pl-name-in" id="pl-in" maxlength="20" value="' + esc(p.name) + '" onkeydown="if(event.key===\'Enter\')plSave(' + i + ');if(event.key===\'Escape\'){plEdit=null;renderPlayers()}">'
-      : '<b>' + esc(p.name) + '</b>' + (off ? '<span class="pl-tag">HIDDEN</span>' : '') + plInfoCell(p, i);
+      : '<b>' + esc(p.name) + '</b>' + (off ? '<span class="pl-tag">HIDDEN</span>' : '') + plTeamCell(p, i) + plInfoCell(p, i);
     var acts = plDel === i
       ? '<span class="pl-sure">Delete ' + esc(p.name) + ' and all ' + plRuns(p) + ' run' + (plRuns(p) === 1 ? '' : 's') + ' for good?</span>'
         + '<button class="pl-btn del-yes" onclick="plDelete(' + i + ')">Yes, delete</button><button class="pl-btn" onclick="plDel=null;renderPlayers()">No</button>'
@@ -468,6 +493,7 @@ window.plSave = async function(i){
   plMsg('Saving…');
   try{
     var n = await adminRpc('players_admin_rename', { p_school: $('pl-school').value, p_from: p.name, p_to: to });
+    try{ await adminRpc('teams_admin_rename', { p_school_from: $('pl-school').value, p_school_to: null, p_name_from: p.name, p_name_to: to }); }catch(e){}
     await loadPlayers();
     plMsg((joins ? p.name + ' joined ' + to : p.name + ' is now ' + to) + ' — ' + n + ' run' + (n === 1 ? '' : 's') + ' updated.');
   }catch(e){ plMsg(e.message, true); }
@@ -487,6 +513,7 @@ window.scRenSave = async function(){
   plMsg('Renaming…');
   try{
     var d = await adminRpc('players_admin_rename_school', { p_from: from, p_to: to }) || {};
+    try{ await adminRpc('teams_admin_rename', { p_school_from: from, p_school_to: to, p_name_from: null, p_name_to: null }); }catch(e){}
     scRenClose();
     var keep = $('pl-school'); await loadPlayerSchools(); keep.value = to; await loadPlayers();
     await loadAllSchools(); fillAddSchools();
@@ -898,8 +925,13 @@ window.loadLicenses = async function(){
     }catch(e){}
 
     // 🧑‍🏫 Coach codes: the extra schools each one may open in Coach View
-    COACH_EXTRA = {};
+    COACH_EXTRA = {}; COACH_TEAMS = {};
     if (currentProduct === 'coach'){
+      try{
+        var tr = await fetch(SUPABASE_URL + '/rest/v1/license_coach_teams?select=code,school,team', { headers: authHeaders() });
+        if (tr.ok) (await tr.json() || []).forEach(function(x){ var k = String(x.code).toUpperCase() + '|' + x.school; (COACH_TEAMS[k] = COACH_TEAMS[k] || []).push(x.team); });
+        else COACH_TEAMS = null;
+      }catch(e){ COACH_TEAMS = null; }
       try{
         var cr = await fetch(SUPABASE_URL + '/rest/v1/license_coach_schools?select=code,school&order=school.asc', { headers: authHeaders() });
         if (cr.ok) (await cr.json() || []).forEach(function(x){ var k = String(x.code).toUpperCase(); (COACH_EXTRA[k] = COACH_EXTRA[k] || []).push(x.school); });
@@ -922,8 +954,34 @@ window.loadLicenses = async function(){
   }
 };
 
-var COACH_EXTRA = {};
+var COACH_EXTRA = {}, COACH_TEAMS = {};
 /* The extra schools of a coach code: one pill each (✕ takes it off) and "+ Add school" */
+/* What a coach code sees in each of its programs: all teams, or only the teams listed */
+function coachTeamsLine(code, school){
+  if (COACH_TEAMS === null) return '<div style="font-size:.72rem;color:#8892a0">Run teams.sql to limit a code to some teams.</div>';
+  var k = String(code).toUpperCase() + '|' + school, have = (COACH_TEAMS[k] || []).slice().sort(function(a,b){ return parseInt(a.slice(5),10) - parseInt(b.slice(5),10); });
+  var left = TEAMS.filter(function(t){ return have.indexOf(t) === -1; });
+  var q = function(x){ return esc(x).replace(/'/g, "\\'"); };
+  return '<div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:.75rem;margin-top:4px">'
+    + '<span style="color:#8892a0">🏫 ' + esc(school || '—') + ' →</span>'
+    + (have.length ? have.map(function(t){ return '<span class="pill cat" style="display:inline-flex;gap:5px;align-items:center">' + esc(t)
+        + '<button class="mini" title="Take this team off" style="padding:0 6px" onclick="coachTeamOff(\'' + q(code) + '\',\'' + q(school) + '\',\'' + q(t) + '\')">✕</button></span>'; }).join('')
+      : '<span class="pill active">All teams</span>')
+    + (left.length ? '<select onchange="coachTeamOn(\'' + q(code) + '\',\'' + q(school) + '\',this.value)" style="font-size:.75rem;padding:3px"><option value="">' + (have.length ? '＋ Add team…' : '＋ Only some teams…') + '</option>'
+        + left.map(function(t){ return '<option value="' + t + '">' + t + '</option>'; }).join('') + '</select>' : '')
+    + '</div>';
+}
+window.coachTeamOn = async function(code, school, team){
+  if (!team) return;
+  var r = await fetch(SUPABASE_URL + '/rest/v1/license_coach_teams', { method:'POST', headers: Object.assign(authHeaders(), {'Content-Type':'application/json', Prefer:'return=minimal'}), body: JSON.stringify({ code: String(code).toUpperCase(), school: school, team: team }) });
+  if (!r.ok){ $('count').textContent = '— could not add the team'; return; }
+  loadLicenses();
+};
+window.coachTeamOff = async function(code, school, team){
+  var r = await fetch(SUPABASE_URL + '/rest/v1/license_coach_teams?code=eq.' + encodeURIComponent(String(code).toUpperCase()) + '&school=eq.' + encodeURIComponent(school) + '&team=eq.' + encodeURIComponent(team), { method:'DELETE', headers: authHeaders() });
+  if (!r.ok){ $('count').textContent = '— could not take the team off'; return; }
+  loadLicenses();
+};
 function coachSchoolsCell(r){
   if (currentProduct !== 'coach') return '';
   if (COACH_EXTRA === null) return '<div style="margin-top:6px;font-size:.75rem;color:#8892a0">Run coach-multi-school.sql to give this code more schools.</div>';
@@ -935,7 +993,8 @@ function coachSchoolsCell(r){
         + '<button class="mini" title="Take this school off the code" style="padding:0 6px" onclick="coachSchoolOff(\''+esc(r.code)+'\',\''+esc(s).replace(/'/g,"\\'")+'\')">✕</button></span>'; }).join('')
     + (opts.length ? '<select onchange="coachSchoolOn(\''+esc(r.code)+'\',this.value)" style="font-size:.78rem;padding:4px"><option value="">＋ Add school…</option>'
         + opts.map(function(n){ return '<option value="'+esc(n)+'">'+esc(n)+'</option>'; }).join('') + '</select>' : '')
-    + '</div>';
+    + '</div>'
+    + [r.school_name || ''].concat(have).map(function(sc){ return coachTeamsLine(r.code, sc); }).join('');
 }
 window.coachSchoolOn = async function(code, school){
   if (!school) return;
