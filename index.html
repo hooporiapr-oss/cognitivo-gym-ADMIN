@@ -152,7 +152,6 @@
       <button class="prod-tab" id="tab-fortress-mobile" onclick="switchProduct('fortress-mobile')">📱 Hooporia Mobi</button>
       <button class="prod-tab" id="tab-coach" onclick="switchProduct('coach')">🧑‍🏫 Coach</button>
       <button class="prod-tab" id="tab-players" onclick="showPlayers()">👥 Players</button>
-      <button class="prod-tab" id="tab-memory" onclick="showMemory()">🧠 Coach Memory</button>
     </div>
     <div class="prod-note" id="prod-note"></div>
 
@@ -205,24 +204,6 @@
         </thead>
         <tbody id="rows"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody>
       </table>
-    </div>
-
-    <!-- 🧠 COACH MEMORY — verified enrollments per program and which named coach may see each one (admin-ops.sql) -->
-    <div class="pl-card hidden" id="memory-card">
-      <div class="pl-top">
-        <div><label for="cm-program">Program</label><select id="cm-program" onchange="cmLoad()"></select></div>
-        <button class="refresh" onclick="cmPrograms()">↻ Refresh</button>
-        <span><input class="pl-name-in" id="cm-new-program" placeholder="New program name" maxlength="200" style="width:220px"><button class="pl-btn save" onclick="cmBootstrap()">＋ Manage program</button></span>
-      </div>
-      <div class="pl-note"><b>Enroll</b> creates a verified enrollment for one athlete in this program, with the roster label coaches will see (team, number — not a name).
-        <b>Coach</b> gives one named coach access to that enrollment; the coach first creates their account in Coach View → Coach Memory, then you enter the same email here.
-        <b>Revoke</b> takes a coach off at once. <b>End</b> closes the enrollment; everything saved stays on file. Nothing here uses player names from the games.</div>
-      <div class="pl-top"><input class="pl-name-in" id="cm-label" placeholder="Roster label, e.g. Team 8 · #23" maxlength="80" style="width:260px" onkeydown="if(event.key==='Enter')cmEnroll()"><button class="pl-btn save" onclick="cmEnroll()">＋ Enroll athlete</button></div>
-      <table>
-        <thead><tr><th>Enrollment</th><th>Since</th><th>Coaches</th><th>Actions</th></tr></thead>
-        <tbody id="cm-rows"><tr><td colspan="4" class="empty">Pick a program.</td></tr></tbody>
-      </table>
-      <div class="msg" id="cm-msg"></div>
     </div>
 
     <!-- 👥 PLAYERS — every player at a school, on every board: rename / hide / show -->
@@ -374,76 +355,6 @@ async function doRefresh(){
   }catch(e){ return false; }
 }
 
-// ── 🧠 Coach Memory (admin-ops.sql: cm_admin_* — verified enrollments and named-coach grants) ──
-var cmRows = [];
-function cmMsg(t, bad){ $('cm-msg').className = 'msg' + (t ? (bad ? ' bad' : ' ok') : ''); $('cm-msg').textContent = t || ''; }
-function cmErr(e){ var m = String(e && e.message || e); cmMsg(/cm_admin_/.test(m) && /not find|does not exist|404/.test(m) ? 'Run admin-ops.sql (Coach Memory) in Supabase first.' : m, true); }
-window.showMemory = function(){
-  Object.keys(PRODUCTS).forEach(function(p){ var el = $('tab-' + p); if (el) el.className = 'prod-tab'; });
-  $('tab-players').className = 'prod-tab'; $('players-card').classList.add('hidden');
-  $('tab-memory').className = 'prod-tab active';
-  $('prod-note').innerHTML = 'Verified enrollments for Coach Memory: which athletes exist in each program and which named coach may keep plans and goals for them.';
-  $('license-sections').classList.add('hidden'); $('standings-card').classList.add('hidden'); $('memory-card').classList.remove('hidden');
-  cmPrograms();
-};
-window.cmPrograms = async function(){
-  cmMsg('');
-  try{
-    var list = await adminRpc('cm_admin_programs') || [], sel = $('cm-program'), keep = sel.value;
-    sel.innerHTML = list.length ? list.map(function(p){ return '<option value="' + esc(p.program_key) + '">' + esc(p.program_key) + ' (' + p.active_memberships + ')</option>'; }).join('') : '<option value="">— no program yet —</option>';
-    if (keep && list.some(function(p){ return p.program_key === keep; })) sel.value = keep;
-    cmLoad();
-  }catch(e){ cmErr(e); }
-};
-window.cmBootstrap = async function(){
-  var k = $('cm-new-program').value.trim(); if (!k) return;
-  try{ await adminRpc('cm_admin_bootstrap', { p_program: k }); $('cm-new-program').value = ''; await cmPrograms(); $('cm-program').value = k; cmLoad(); cmMsg('Managing ' + k + '.'); }catch(e){ cmErr(e); }
-};
-window.cmLoad = async function(){
-  var k = $('cm-program').value, body = $('cm-rows');
-  if (!k){ body.innerHTML = '<tr><td colspan="4" class="empty">Pick a program.</td></tr>'; return; }
-  body.innerHTML = '<tr><td colspan="4" class="empty">Loading…</td></tr>';
-  try{ cmRows = await adminRpc('cm_admin_memberships', { p_program: k }) || []; cmRender(); }catch(e){ cmErr(e); body.innerHTML = ''; }
-};
-function cmRender(){
-  var body = $('cm-rows'), q = function(x){ return esc(x).replace(/'/g, "\\'"); };
-  if (!cmRows.length){ body.innerHTML = '<tr><td colspan="4" class="empty">No enrollments yet — add one above.</td></tr>'; return; }
-  body.innerHTML = cmRows.map(function(m, i){
-    var ended = !!m.ends_at, coaches = m.coaches || [];
-    return '<tr' + (ended ? ' style="opacity:.55"' : '') + '><td><b>' + esc(m.label || '—') + '</b>' + (ended ? '<span class="pl-tag">ENDED</span>' : '')
-      + '<div style="font-size:.7rem;color:#8892a0">' + esc(m.membership_id.slice(0, 8)) + '…</div></td>'
-      + '<td>' + esc(String(m.starts_at || '').slice(0, 10)) + (ended ? ' → ' + esc(String(m.ends_at).slice(0, 10)) : '') + '</td>'
-      + '<td>' + (coaches.length ? coaches.map(function(c){ return '<span class="pill cat" style="display:inline-flex;gap:6px;align-items:center;margin:2px">' + esc(c.email)
-          + (ended ? '' : '<button class="mini" title="Revoke this coach" style="padding:0 6px" onclick="cmRevoke(' + i + ',\'' + q(c.email) + '\')">✕</button>') + '</span>'; }).join('') : '<span style="color:#8892a0">no coach yet</span>')
-      + (ended ? '' : '<div style="margin-top:6px"><input class="pl-name-in" id="cm-coach-' + i + '" placeholder="coach email" style="width:200px;font-size:.78rem" onkeydown="if(event.key===\'Enter\')cmGrant(' + i + ')"> <button class="pl-btn save" onclick="cmGrant(' + i + ')">＋ Coach</button></div>') + '</td>'
-      + '<td>' + (ended ? '' : '<button class="pl-btn" onclick="cmRelabel(' + i + ')">✏️ Label</button> <button class="pl-btn" onclick="cmEnd(' + i + ')">⏹ End</button>') + '</td></tr>';
-  }).join('');
-}
-window.cmEnroll = async function(){
-  var k = $('cm-program').value, l = $('cm-label').value.trim(); if (!k || !l){ cmMsg('Pick a program and type the roster label.', true); return; }
-  try{ await adminRpc('cm_admin_enroll', { p_program: k, p_label: l }); $('cm-label').value = ''; cmMsg('Enrolled: ' + l + '.'); cmLoad(); }catch(e){ cmErr(e); }
-};
-window.cmGrant = async function(i){
-  var m = cmRows[i], email = ($('cm-coach-' + i).value || '').trim(); if (!m || !email) return;
-  try{
-    var exists = await adminRpc('cm_admin_coach_exists', { p_email: email });
-    if (!exists){ cmMsg('No coach account for ' + email + ' yet — the coach creates it in Coach View → Coach Memory → Create account.', true); return; }
-    await adminRpc('cm_admin_grant_coach', { p_membership: m.membership_id, p_email: email }); cmMsg(email + ' can now see ' + (m.label || 'this enrollment') + '.'); cmLoad();
-  }catch(e){ cmErr(e); }
-};
-window.cmRevoke = async function(i, email){
-  var m = cmRows[i]; if (!m || !confirm('Revoke ' + email + ' from ' + (m.label || 'this enrollment') + '? Saved plans and goals stay on file.')) return;
-  try{ await adminRpc('cm_admin_revoke_coach', { p_membership: m.membership_id, p_email: email }); cmMsg('Revoked ' + email + '.'); cmLoad(); }catch(e){ cmErr(e); }
-};
-window.cmRelabel = async function(i){
-  var m = cmRows[i]; if (!m) return; var l = prompt('Roster label', m.label || ''); if (l === null) return; l = l.trim(); if (!l) return;
-  try{ await adminRpc('cm_admin_set_label', { p_membership: m.membership_id, p_label: l }); cmLoad(); }catch(e){ cmErr(e); }
-};
-window.cmEnd = async function(i){
-  var m = cmRows[i]; if (!m || !confirm('End the enrollment ' + (m.label || '') + '? Coaches lose access now; everything saved stays on file.')) return;
-  try{ await adminRpc('cm_admin_end_membership', { p_membership: m.membership_id }); cmMsg('Ended.'); cmLoad(); }catch(e){ cmErr(e); }
-};
-
 // ── 👥 Players (players-admin.sql: players_admin_schools / _list / _rename / _hide) ──
 async function adminRpc(name, body){
   var go = function(){ return fetch(SUPABASE_URL + '/rest/v1/rpc/' + name, { method:'POST', headers: authHeaders(), body: JSON.stringify(body||{}) }); };
@@ -461,7 +372,6 @@ var plList = [], plEdit = null, plDel = null;
 function plMsg(t, bad){ $('pl-msg').className = 'msg' + (t ? (bad ? ' bad' : ' ok') : ''); $('pl-msg').textContent = t || ''; }
 window.showPlayers = function(){
   Object.keys(PRODUCTS).forEach(function(p){ var el = $('tab-' + p); if (el) el.className = 'prod-tab'; });
-  $('tab-memory').className = 'prod-tab'; $('memory-card').classList.add('hidden');
   $('tab-players').className = 'prod-tab active';
   $('prod-note').innerHTML = 'Every player at a school, across every game. Pick the school, then rename, hide or show a player.';
   $('license-sections').classList.add('hidden'); $('standings-card').classList.add('hidden'); $('players-card').classList.remove('hidden');
@@ -666,7 +576,6 @@ window.signOut = async function(){
 
 window.switchProduct = function(product){
   currentProduct = product;
-  $('tab-memory').className = 'prod-tab'; $('memory-card').classList.add('hidden');
   $('tab-players').className = 'prod-tab'; $('players-card').classList.add('hidden'); $('license-sections').classList.remove('hidden');
   Object.keys(PRODUCTS).forEach(function(p){
     var el = $('tab-' + p);
